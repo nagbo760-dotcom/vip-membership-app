@@ -13,7 +13,9 @@ import {
   XCircle,
   Paperclip,
   UserCircle,
-  ArrowLeft
+  ArrowLeft,
+  Eye,
+  X
 } from 'lucide-react'
 
 type Profile = {
@@ -29,6 +31,20 @@ type Profile = {
   avatar_path?: string | null
   avatar_url?: string
   last_seen_at?: string | null
+}
+
+type MemberDetails = {
+  id: string
+  full_name: string
+  email: string
+  age: number | null
+  city: string
+  phone: string
+  username: string
+  membership_tier: string
+  membership_status: string
+  avatar_path: string | null
+  avatar_url?: string
 }
 
 type Msg = {
@@ -94,6 +110,10 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [onlineIds, setOnlineIds] = useState<string[]>([])
 
+  // Member details
+  const [memberDetails, setMemberDetails] = useState<MemberDetails | null>(null)
+  const [detailsLoading, setDetailsLoading] = useState(false)
+
   const admin = profile?.role === 'admin'
   const selectedMember = members.find(m => m.id === selected)
 
@@ -140,6 +160,35 @@ export default function App() {
     return data?.signedUrl || ''
   }
 
+  // Open full member information
+  async function openMemberDetails(member: Profile) {
+    if (!supabase || !admin) return
+
+    setDetailsLoading(true)
+    setMemberDetails(null)
+    setNotice('')
+
+    try {
+      const { data, error } = await supabase.rpc(
+        'get_member_details',
+        { p_member_id: member.id }
+      )
+
+      if (error) throw error
+      if (!data) throw new Error('Member information could not be found.')
+
+      const details = data as MemberDetails
+
+      details.avatar_url = await signedUrl(details.avatar_path)
+
+      setMemberDetails(details)
+    } catch (err: any) {
+      setNotice(err.message || 'Could not load member information.')
+    } finally {
+      setDetailsLoading(false)
+    }
+  }
+
   function chooseAvatar(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
@@ -180,9 +229,7 @@ export default function App() {
       }
 
       if (session) {
-        if (!recoveryInProgress) {
-          setPage('dashboard')
-        }
+        if (!recoveryInProgress) setPage('dashboard')
       } else {
         setProfile(null)
         setManagement(null)
@@ -204,7 +251,7 @@ export default function App() {
     if (user && supabase) void loadProfile()
   }, [user])
 
-  // Realtime online presence.
+  // Realtime online presence
   useEffect(() => {
     if (!supabase || !profile?.id) return
 
@@ -386,9 +433,8 @@ export default function App() {
           table: 'messages'
         },
         () => {
-          if (admin && selected) {
-            void loadMessages(selected)
-          } else if (!admin && profile.membership_status === 'approved') {
+          if (admin && selected) void loadMessages(selected)
+          else if (!admin && profile.membership_status === 'approved') {
             void loadMessages(profile.id)
           }
 
@@ -402,7 +448,6 @@ export default function App() {
     }
   }, [user, profile?.id, selected, admin, management?.id, members.length])
 
-  // Send password reset email.
   async function sendPasswordReset(e: FormEvent) {
     e.preventDefault()
 
@@ -422,9 +467,7 @@ export default function App() {
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(
         form.email.trim(),
-        {
-          redirectTo: window.location.origin
-        }
+        { redirectTo: window.location.origin }
       )
 
       if (error) throw error
@@ -439,7 +482,6 @@ export default function App() {
     }
   }
 
-  // Save the new password after the member opens the recovery link.
   async function updatePassword(e: FormEvent) {
     e.preventDefault()
 
@@ -469,17 +511,12 @@ export default function App() {
       if (error) throw error
 
       const { error: signOutError } = await supabase.auth.signOut()
-
       if (signOutError) throw signOutError
 
       setUser(null)
       setProfile(null)
       setManagement(null)
-      setForm(f => ({
-        ...f,
-        password: '',
-        confirm: ''
-      }))
+      setForm(f => ({ ...f, password: '', confirm: '' }))
       setMode('login')
       setPage('auth')
       setNotice('Your password has been changed successfully. You can now log in with your new password.')
@@ -525,11 +562,7 @@ export default function App() {
         if (!data.user) throw new Error('Registration could not be completed.')
 
         const ext =
-          avatarFile!.name
-            .split('.')
-            .pop()
-            ?.toLowerCase()
-            .replace(/[^a-z0-9]/g, '') || 'jpg'
+          avatarFile!.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
 
         const path = `${data.user.id}/avatar-${Date.now()}.${ext}`
 
@@ -585,11 +618,8 @@ export default function App() {
                 body: requestMessage
               })
 
-            if (sendError) {
-              messageError = sendError.message
-            } else {
-              adminMessageSent = true
-            }
+            if (sendError) messageError = sendError.message
+            else adminMessageSent = true
           }
         }
 
@@ -638,11 +668,7 @@ export default function App() {
 
     try {
       const ext =
-        file.name
-          .split('.')
-          .pop()
-          ?.toLowerCase()
-          .replace(/[^a-z0-9]/g, '') || 'jpg'
+        file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg'
 
       const path = `${profile.id}/avatar-${Date.now()}.${ext}`
 
@@ -694,13 +720,11 @@ export default function App() {
       const requestMessage =
         `Hello, I am an existing member and would like to confirm my request for the ${profile.membership_tier} Membership (${selectedPrice}). Please advise me on the next steps.`
 
-      const { error } = await supabase
-        .from('messages')
-        .insert({
-          sender_id: profile.id,
-          receiver_id: management.id,
-          body: requestMessage
-        })
+      const { error } = await supabase.from('messages').insert({
+        sender_id: profile.id,
+        receiver_id: management.id,
+        body: requestMessage
+      })
 
       if (error) throw error
 
@@ -708,9 +732,7 @@ export default function App() {
         `Your request for the ${profile.membership_tier} Membership (${selectedPrice}) has been sent to management.`
       )
     } catch (err: any) {
-      setNotice(
-        `Your request could not be sent: ${err.message}. Please contact management.`
-      )
+      setNotice(`Your request could not be sent: ${err.message}. Please contact management.`)
     } finally {
       setBusy(false)
     }
@@ -740,19 +762,13 @@ export default function App() {
       let attachmentPath: string | null = null
 
       if (mediaFile) {
-        if (
-          !mediaFile.type.startsWith('image/') &&
-          !mediaFile.type.startsWith('video/')
-        ) {
+        if (!mediaFile.type.startsWith('image/') &&
+            !mediaFile.type.startsWith('video/')) {
           throw new Error('Only photos and videos are supported.')
         }
 
         const ext =
-          mediaFile.name
-            .split('.')
-            .pop()
-            ?.toLowerCase()
-            .replace(/[^a-z0-9]/g, '') || 'file'
+          mediaFile.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'file'
 
         attachmentPath = `${profile.id}/${Date.now()}-${crypto.randomUUID()}.${ext}`
 
@@ -773,9 +789,7 @@ export default function App() {
         attachment_path: attachmentPath,
         attachment_type: mediaFile?.type.startsWith('video/')
           ? 'video'
-          : mediaFile
-            ? 'image'
-            : null,
+          : mediaFile ? 'image' : null,
         attachment_name: mediaFile?.name || null
       })
 
@@ -841,6 +855,7 @@ export default function App() {
     setMembers([])
     setOnlineIds([])
     setSelected('')
+    setMemberDetails(null)
     setNotice('')
     setPage('welcome')
     setTab('overview')
@@ -893,7 +908,6 @@ export default function App() {
     )
   }
 
-  // Forgot password screen.
   if (page === 'forgot') {
     return (
       <main className="auth-shell">
@@ -910,17 +924,11 @@ export default function App() {
           </p>
 
           <form className="form" onSubmit={sendPasswordReset}>
-            <input
-              required
-              type="email"
-              placeholder="Registered email address"
-              value={form.email}
-              onChange={e => update('email', e.target.value)}
-            />
+            <input required type="email" placeholder="Registered email address"
+              value={form.email} onChange={e => update('email', e.target.value)} />
 
             <button disabled={busy} className="gold-btn">
-              {busy ? 'SENDING...' : 'SEND RESET LINK'}
-              <span>→</span>
+              {busy ? 'SENDING...' : 'SEND RESET LINK'} <span>→</span>
             </button>
           </form>
 
@@ -938,7 +946,6 @@ export default function App() {
     )
   }
 
-  // Reset password screen.
   if (page === 'reset') {
     return (
       <main className="auth-shell">
@@ -954,27 +961,16 @@ export default function App() {
           </p>
 
           <form className="form" onSubmit={updatePassword}>
-            <input
-              required
-              type="password"
-              minLength={8}
+            <input required type="password" minLength={8}
               placeholder="New password (at least 8 characters)"
-              value={form.password}
-              onChange={e => update('password', e.target.value)}
-            />
+              value={form.password} onChange={e => update('password', e.target.value)} />
 
-            <input
-              required
-              type="password"
-              minLength={8}
+            <input required type="password" minLength={8}
               placeholder="Confirm new password"
-              value={form.confirm}
-              onChange={e => update('confirm', e.target.value)}
-            />
+              value={form.confirm} onChange={e => update('confirm', e.target.value)} />
 
             <button disabled={busy} className="gold-btn">
-              {busy ? 'UPDATING...' : 'UPDATE PASSWORD'}
-              <span>→</span>
+              {busy ? 'UPDATING...' : 'UPDATE PASSWORD'} <span>→</span>
             </button>
           </form>
 
@@ -1078,14 +1074,11 @@ export default function App() {
             )}
 
             {mode === 'login' && (
-              <button
-                type="button"
-                className="text-btn"
+              <button type="button" className="text-btn"
                 onClick={() => {
                   setPage('forgot')
                   setNotice('')
-                }}
-              >
+                }}>
                 Forgot Password?
               </button>
             )}
@@ -1145,6 +1138,7 @@ export default function App() {
               onClick={() => {
                 setTab(item)
                 setNotice('')
+                setMemberDetails(null)
 
                 if (item === 'members' && admin) void loadMembers()
                 if (item === 'messages' && admin) {
@@ -1293,9 +1287,21 @@ export default function App() {
                   </div>
 
                   <div className="actions">
-                    <button onClick={() => void setMemberStatus(member.id, 'approved')} title="Approve"><CheckCircle /></button>
-                    <button onClick={() => void setMemberStatus(member.id, 'rejected')} title="Reject"><XCircle /></button>
-                    <select value={member.membership_tier} onChange={e => void setTier(member.id, e.target.value)}>
+                    <button type="button" onClick={() => void openMemberDetails(member)}
+                      title="View member details">
+                      <Eye size={18} />
+                    </button>
+
+                    <button type="button" onClick={() => void setMemberStatus(member.id, 'approved')} title="Approve">
+                      <CheckCircle />
+                    </button>
+
+                    <button type="button" onClick={() => void setMemberStatus(member.id, 'rejected')} title="Reject">
+                      <XCircle />
+                    </button>
+
+                    <select value={member.membership_tier}
+                      onChange={e => void setTier(member.id, e.target.value)}>
                       <option>Silver</option>
                       <option>Gold</option>
                       <option>Diamond</option>
@@ -1303,6 +1309,65 @@ export default function App() {
                   </div>
                 </div>
               ))}
+
+              {detailsLoading && (
+                <div className="member-details">
+                  <p className="muted">Loading member information...</p>
+                </div>
+              )}
+
+              {memberDetails && (
+                <div className="member-details">
+                  <div className="details-heading">
+                    <h3>Member Information</h3>
+                    <button type="button" className="details-close"
+                      onClick={() => setMemberDetails(null)} title="Close details">
+                      <X size={20} />
+                    </button>
+                  </div>
+
+                  <div className="details-profile">
+                    {memberDetails.avatar_url
+                      ? <img src={memberDetails.avatar_url} alt={memberDetails.full_name} />
+                      : <UserCircle size={55} />}
+                    <div>
+                      <b>{memberDetails.full_name}</b>
+                      <small>{memberDetails.membership_tier} Membership</small>
+                    </div>
+                  </div>
+
+                  <div className="details-grid">
+                    <div>
+                      <small>Email address</small>
+                      <b>{memberDetails.email || 'Not available'}</b>
+                    </div>
+                    <div>
+                      <small>Phone number</small>
+                      <b>{memberDetails.phone || 'Not provided'}</b>
+                    </div>
+                    <div>
+                      <small>Age</small>
+                      <b>{memberDetails.age ?? 'Not provided'}</b>
+                    </div>
+                    <div>
+                      <small>City / Town</small>
+                      <b>{memberDetails.city || 'Not provided'}</b>
+                    </div>
+                    <div>
+                      <small>Username</small>
+                      <b>{memberDetails.username || 'Not provided'}</b>
+                    </div>
+                    <div>
+                      <small>Membership tier</small>
+                      <b>{memberDetails.membership_tier} ({getTierPrice(memberDetails.membership_tier)})</b>
+                    </div>
+                    <div>
+                      <small>Approval status</small>
+                      <b>{memberDetails.membership_status}</b>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1327,12 +1392,8 @@ export default function App() {
                       const isOnline = onlineIds.includes(member.id)
 
                       return (
-                        <button
-                          type="button"
-                          className="vip-contact"
-                          key={member.id}
-                          onClick={() => openConversation(member)}
-                        >
+                        <button type="button" className="vip-contact"
+                          key={member.id} onClick={() => openConversation(member)}>
                           <span className="vip-contact-photo">
                             {member.avatar_url
                               ? <img src={member.avatar_url} alt={member.full_name} />
@@ -1343,9 +1404,7 @@ export default function App() {
                           <span className="vip-contact-details">
                             <b>{member.full_name}</b>
                             <small>
-                              {isOnline
-                                ? 'Online'
-                                : formatLastSeen(member.last_seen_at)}
+                              {isOnline ? 'Online' : formatLastSeen(member.last_seen_at)}
                             </small>
                             <small>{member.membership_tier} · {member.membership_status}</small>
                           </span>
