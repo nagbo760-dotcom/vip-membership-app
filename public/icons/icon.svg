@@ -1,0 +1,8 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="110" fill="#ffffff"/>
+  <rect x="18" y="18" width="476" height="476" rx="95" fill="none" stroke="#b89445" stroke-width="14"/>
+  <path d="M105 180 L190 250 L256 115 L322 250 L407 180 L370 365 L142 365 Z" fill="#b89445"/>
+  <path d="M145 395 H367" stroke="#b89445" stroke-width="18" stroke-linecap="round"/>
+  <text x="256" y="455" text-anchor="middle" font-family="Georgia,serif" font-size="48" font-weight="bold" fill="#b89445">VIP</text>
+</svg>
