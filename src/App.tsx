@@ -52,9 +52,21 @@ type Management = {
 const BUCKET = 'vip-chat-media'
 
 const tiers = [
-  { name: 'Silver', desc: 'Access to the VIP community' },
-  { name: 'Gold', desc: 'Priority community access' },
-  { name: 'Diamond', desc: 'Top-tier member experience' }
+  {
+    name: 'Silver',
+    price: '$500',
+    desc: 'Access to the VIP community'
+  },
+  {
+    name: 'Gold',
+    price: '$1,000',
+    desc: 'Priority community access'
+  },
+  {
+    name: 'Diamond',
+    price: '$2,000',
+    desc: 'Top-tier member experience'
+  }
 ]
 
 export default function App() {
@@ -92,6 +104,10 @@ export default function App() {
 
   const update = (k: string, v: string) => {
     setForm(f => ({ ...f, [k]: v }))
+  }
+
+  function getTierPrice(tier: string) {
+    return tiers.find(t => t.name === tier)?.price || ''
   }
 
   async function signedUrl(path?: string | null) {
@@ -388,8 +404,47 @@ export default function App() {
 
         if (profileError) throw profileError
 
+        // Send the member's selected membership request to management.
+        const selectedPrice = getTierPrice(form.tier)
+        const requestMessage =
+          `Hello, I have completed my registration and would like to get the ${form.tier} Membership (${selectedPrice}).`
+
+        let adminMessageSent = false
+        let messageError = ''
+
+        const { data: managers, error: managerError } =
+          await supabase.rpc('get_management_profile')
+
+        if (managerError) {
+          messageError = managerError.message
+        } else {
+          const manager = Array.isArray(managers)
+            ? managers[0]
+            : managers
+
+          if (!manager?.id) {
+            messageError = 'Management account is not available.'
+          } else {
+            const { error: sendError } = await supabase
+              .from('messages')
+              .insert({
+                sender_id: data.user.id,
+                receiver_id: manager.id,
+                body: requestMessage
+              })
+
+            if (sendError) {
+              messageError = sendError.message
+            } else {
+              adminMessageSent = true
+            }
+          }
+        }
+
         setNotice(
-          'Registration submitted. Your profile picture is saved. Please log in and wait for management approval.'
+          adminMessageSent
+            ? `Registration successful! Your request for the ${form.tier} Membership (${selectedPrice}) has been sent to management. Please log in and wait for approval.`
+            : `Registration successful! Your selected membership is ${form.tier} (${selectedPrice}). However, the automatic message to management could not be sent: ${messageError} Please log in and contact management.`
         )
 
         setMode('login')
@@ -790,10 +845,16 @@ export default function App() {
                       onClick={() => update('tier', t.name)}
                     >
                       <b>{t.name}</b>
+                      <strong>{t.price}</strong>
                       <small>{t.desc}</small>
                     </button>
                   ))}
                 </div>
+
+                <p className="muted">
+                  Select your preferred membership. After registration,
+                  your selection and its price will be sent to management.
+                </p>
               </>
             )}
 
@@ -1042,7 +1103,12 @@ export default function App() {
 
                 <p>
                   <span>Membership tier</span>
-                  <b>{profile?.membership_tier || '—'}</b>
+                  <b>
+                    {profile?.membership_tier || '—'}
+                    {profile?.membership_tier
+                      ? ` (${getTierPrice(profile.membership_tier)})`
+                      : ''}
+                  </b>
                 </p>
 
                 <p>
@@ -1094,7 +1160,7 @@ export default function App() {
                         <b>{member.full_name}</b>
                         <small>
                           {member.username} · {member.city} ·{' '}
-                          {member.membership_tier}
+                          {member.membership_tier} ({getTierPrice(member.membership_tier)})
                         </small>
                         <small>{member.membership_status}</small>
                       </div>
