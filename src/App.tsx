@@ -404,7 +404,6 @@ export default function App() {
 
         if (profileError) throw profileError
 
-        // Send the member's selected membership request to management.
         const selectedPrice = getTierPrice(form.tier)
         const requestMessage =
           `Hello, I have completed my registration and would like to get the ${form.tier} Membership (${selectedPrice}).`
@@ -523,6 +522,46 @@ export default function App() {
       setNotice('Profile picture updated.')
     } catch (err: any) {
       setNotice(err.message || 'Profile picture could not be updated.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Allows existing members to send their membership request to management.
+  async function sendMembershipRequest() {
+    if (!supabase || !profile || admin) return
+
+    if (!management?.id) {
+      setNotice('Management account is not available. Please contact support.')
+      return
+    }
+
+    setBusy(true)
+    setNotice('')
+
+    try {
+      const selectedPrice = getTierPrice(profile.membership_tier)
+
+      const requestMessage =
+        `Hello, I am an existing member and would like to confirm my request for the ${profile.membership_tier} Membership (${selectedPrice}). Please advise me on the next steps.`
+
+      const { error } = await supabase
+        .from('messages')
+        .insert({
+          sender_id: profile.id,
+          receiver_id: management.id,
+          body: requestMessage
+        })
+
+      if (error) throw error
+
+      setNotice(
+        `Your request for the ${profile.membership_tier} Membership (${selectedPrice}) has been sent to management.`
+      )
+    } catch (err: any) {
+      setNotice(
+        `Your request could not be sent: ${err.message}. Please contact management.`
+      )
     } finally {
       setBusy(false)
     }
@@ -1115,6 +1154,25 @@ export default function App() {
                   <span>Approval status</span>
                   <b>{profile?.membership_status || '—'}</b>
                 </p>
+
+                {!admin && (
+                  <div className="membership-request">
+                    <p className="muted">
+                      Need to notify management about your selected membership?
+                      Send your request here without creating another account.
+                    </p>
+
+                    <button
+                      type="button"
+                      className="gold-btn"
+                      disabled={busy || !management?.id}
+                      onClick={() => void sendMembershipRequest()}
+                    >
+                      {busy ? 'SENDING REQUEST...' : 'SEND MEMBERSHIP REQUEST'}
+                      <span>→</span>
+                    </button>
+                  </div>
+                )}
 
                 {profile?.membership_status === 'pending' && (
                   <p className="notice">
