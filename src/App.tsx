@@ -60,7 +60,10 @@ const tiers = [
 ]
 
 export default function App() {
-  const [page, setPage] = useState<'welcome' | 'auth' | 'dashboard'>('welcome')
+  const [page, setPage] = useState<
+    'welcome' | 'auth' | 'dashboard' | 'forgot' | 'reset'
+  >('welcome')
+
   const [mode, setMode] = useState<'signup' | 'login'>('signup')
 
   const [form, setForm] = useState({
@@ -162,25 +165,35 @@ export default function App() {
     if (!supabase) return
 
     const client = supabase
-
-    client.auth.getSession().then(({ data }) => {
-      if (data.session) {
-        setUser(data.session.user)
-        setPage('dashboard')
-      }
-    })
+    let recoveryInProgress = false
 
     const {
       data: { subscription }
-    } = client.auth.onAuthStateChange((_event, session) => {
+    } = client.auth.onAuthStateChange((event, session) => {
       setUser(session?.user ?? null)
 
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryInProgress = true
+        setPage('reset')
+        setNotice('Enter your new password below.')
+        return
+      }
+
       if (session) {
-        setPage('dashboard')
+        if (!recoveryInProgress) {
+          setPage('dashboard')
+        }
       } else {
         setProfile(null)
         setManagement(null)
         setOnlineIds([])
+      }
+    })
+
+    client.auth.getSession().then(({ data }) => {
+      if (data.session && !recoveryInProgress) {
+        setUser(data.session.user)
+        setPage('dashboard')
       }
     })
 
@@ -191,8 +204,7 @@ export default function App() {
     if (user && supabase) void loadProfile()
   }, [user])
 
-  // Realtime online presence. The shared channel lets the admin see
-  // which member accounts are currently connected.
+  // Realtime online presence.
   useEffect(() => {
     if (!supabase || !profile?.id) return
 
@@ -389,6 +401,94 @@ export default function App() {
       void client.removeChannel(channel)
     }
   }, [user, profile?.id, selected, admin, management?.id, members.length])
+
+  // Send password reset email.
+  async function sendPasswordReset(e: FormEvent) {
+    e.preventDefault()
+
+    if (!supabase) {
+      setNotice('Supabase is not connected.')
+      return
+    }
+
+    if (!form.email.trim()) {
+      setNotice('Please enter your registered email address.')
+      return
+    }
+
+    setBusy(true)
+    setNotice('')
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        form.email.trim(),
+        {
+          redirectTo: window.location.origin
+        }
+      )
+
+      if (error) throw error
+
+      setNotice(
+        'If an account exists with that email, password reset instructions have been sent. Check your inbox and spam folder.'
+      )
+    } catch (err: any) {
+      setNotice(err.message || 'Could not send password reset email.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // Save the new password after the member opens the recovery link.
+  async function updatePassword(e: FormEvent) {
+    e.preventDefault()
+
+    if (!supabase) {
+      setNotice('Supabase is not connected.')
+      return
+    }
+
+    if (form.password.length < 8) {
+      setNotice('Your new password must contain at least 8 characters.')
+      return
+    }
+
+    if (form.password !== form.confirm) {
+      setNotice('Passwords do not match.')
+      return
+    }
+
+    setBusy(true)
+    setNotice('')
+
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: form.password
+      })
+
+      if (error) throw error
+
+      const { error: signOutError } = await supabase.auth.signOut()
+
+      if (signOutError) throw signOutError
+
+      setUser(null)
+      setProfile(null)
+      setManagement(null)
+      setForm(f => ({
+        ...f,
+        password: '',
+        confirm: ''
+      }))
+      setMode('login')
+      setPage('auth')
+      setNotice('Your password has been changed successfully. You can now log in with your new password.')
+    } catch (err: any) {
+      setNotice(err.message || 'Password could not be changed.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submitAuth(e: FormEvent) {
     e.preventDefault()
@@ -793,6 +893,97 @@ export default function App() {
     )
   }
 
+  // Forgot password screen.
+  if (page === 'forgot') {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand">
+            <div className="brand-icon"><Crown /></div>
+            <span>VIP <b>MEMBERSHIP</b></span>
+          </div>
+
+          <h2>Forgot Password?</h2>
+          <p className="muted">
+            Enter the email address connected to your membership account.
+            We will send you a password reset link.
+          </p>
+
+          <form className="form" onSubmit={sendPasswordReset}>
+            <input
+              required
+              type="email"
+              placeholder="Registered email address"
+              value={form.email}
+              onChange={e => update('email', e.target.value)}
+            />
+
+            <button disabled={busy} className="gold-btn">
+              {busy ? 'SENDING...' : 'SEND RESET LINK'}
+              <span>→</span>
+            </button>
+          </form>
+
+          {notice && <p className="notice">{notice}</p>}
+
+          <button className="text-btn back" onClick={() => {
+            setPage('auth')
+            setMode('login')
+            setNotice('')
+          }}>
+            <ArrowLeft size={15} /> Back to Login
+          </button>
+        </section>
+      </main>
+    )
+  }
+
+  // Reset password screen.
+  if (page === 'reset') {
+    return (
+      <main className="auth-shell">
+        <section className="auth-card">
+          <div className="brand">
+            <div className="brand-icon"><Crown /></div>
+            <span>VIP <b>MEMBERSHIP</b></span>
+          </div>
+
+          <h2>Set New Password</h2>
+          <p className="muted">
+            Create a new password for your VIP Membership account.
+          </p>
+
+          <form className="form" onSubmit={updatePassword}>
+            <input
+              required
+              type="password"
+              minLength={8}
+              placeholder="New password (at least 8 characters)"
+              value={form.password}
+              onChange={e => update('password', e.target.value)}
+            />
+
+            <input
+              required
+              type="password"
+              minLength={8}
+              placeholder="Confirm new password"
+              value={form.confirm}
+              onChange={e => update('confirm', e.target.value)}
+            />
+
+            <button disabled={busy} className="gold-btn">
+              {busy ? 'UPDATING...' : 'UPDATE PASSWORD'}
+              <span>→</span>
+            </button>
+          </form>
+
+          {notice && <p className="notice">{notice}</p>}
+        </section>
+      </main>
+    )
+  }
+
   if (page === 'auth') {
     return (
       <main className="auth-shell">
@@ -884,6 +1075,19 @@ export default function App() {
               <input required type="password" minLength={8}
                 placeholder="Confirm password" value={form.confirm}
                 onChange={e => update('confirm', e.target.value)} />
+            )}
+
+            {mode === 'login' && (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => {
+                  setPage('forgot')
+                  setNotice('')
+                }}
+              >
+                Forgot Password?
+              </button>
             )}
 
             <button disabled={busy} className="gold-btn">
