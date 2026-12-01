@@ -704,4 +704,384 @@ export default function App() {
 
             <button disabled={busy} className="gold-btn">
               {busy
-                ? 'PLEASE WAIT
+                ? 'PLEASE WAIT'
+                : mode === 'signup'
+                  ? 'CREATE ACCOUNT'
+                  : 'LOG IN'}
+              {' '}<span>→</span>
+            </button>
+          </form>
+
+          {notice && <p className="notice">{notice}</p>}
+
+          <button
+            className="text-btn back"
+            onClick={() => {
+              setPage('welcome')
+              setNotice('')
+            }}
+          >
+            ← Back
+          </button>
+        </section>
+      </main>
+    )
+  }
+
+  if (!user) {
+    return (
+      <main className="welcome">
+        <p>Please log in to continue.</p>
+        <button className="gold-btn" onClick={() => setPage('auth')}>
+          LOG IN
+        </button>
+      </main>
+    )
+  }
+
+  return (
+    <main className="app-shell">
+      <header className="topbar">
+        <div className="brand">
+          <div className="brand-icon"><Crown /></div>
+          <span>VIP <b>MEMBERSHIP</b></span>
+        </div>
+
+        <div className="top-right">
+          {profileUrl
+            ? <img className="small-avatar" src={profileUrl} alt="Your profile" />
+            : <span className="status-dot" />}
+
+          {profile?.full_name || 'Member'}
+
+          <button className="icon-btn" onClick={logout}>
+            <LogOut size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="layout">
+        <aside className="sidebar">
+          <p className="eyebrow">MENU</p>
+
+          {(admin
+            ? ['overview', 'members', 'messages', 'announcements']
+            : ['overview', 'messages', 'announcements']
+          ).map(item => (
+            <button
+              className={tab === item ? 'nav active' : 'nav'}
+              onClick={() => {
+                setTab(item)
+                setNotice('')
+
+                if (item === 'members' && admin) void loadMembers()
+                if (item === 'messages' && admin && selected) void loadMessages(selected)
+
+                if (
+                  item === 'messages' &&
+                  !admin &&
+                  profile?.membership_status === 'approved'
+                ) {
+                  void loadMessages(profile.id)
+                }
+              }}
+              key={item}
+            >
+              {item === 'messages'
+                ? <MessageCircle size={17} />
+                : item === 'members'
+                  ? <Users size={17} />
+                  : item === 'announcements'
+                    ? <Bell size={17} />
+                    : <ShieldCheck size={17} />}
+              {item}
+            </button>
+          ))}
+
+          <div className="side-foot">PRIVATE MEMBER AREA</div>
+        </aside>
+
+        <section className="content">
+          <div className="page-head">
+            <div>
+              <p className="eyebrow">{admin ? 'SUPER ADMIN' : 'MEMBER PORTAL'}</p>
+              <h1>
+                {tab === 'overview'
+                  ? 'Dashboard'
+                  : tab[0].toUpperCase() + tab.slice(1)}
+              </h1>
+            </div>
+
+            <div className="member-pill">
+              <span className="status-dot" />
+              {profile?.membership_status || 'Loading'}
+            </div>
+          </div>
+
+          {notice && <p className="notice">{notice}</p>}
+
+          {tab === 'overview' && (
+            <>
+              <div className="welcome-panel">
+                <div>
+                  <p className="eyebrow">WELCOME BACK</p>
+                  <h2>{profile?.full_name || 'Member'}</h2>
+                  <p className="muted">
+                    {admin
+                      ? 'Manage your community from one secure place.'
+                      : 'Your membership account and private messages are here.'}
+                  </p>
+                </div>
+
+                <div className="profile-controls">
+                  {profileUrl
+                    ? <img className="profile-large" src={profileUrl} alt="Profile" />
+                    : <Crown size={54} />}
+
+                  <label className="change-photo">
+                    Change photo
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={e => {
+                        void updateProfilePhoto(e.target.files?.[0])
+                        e.target.value = ''
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="stats">
+                {(admin
+                  ? [
+                      ['Total members', String(members.filter(m => m.role !== 'admin').length)],
+                      ['Pending approval', String(members.filter(m => m.role !== 'admin' && m.membership_status === 'pending').length)],
+                      ['Approved', String(members.filter(m => m.role !== 'admin' && m.membership_status === 'approved').length)]
+                    ]
+                  : [
+                      ['Membership', profile?.membership_tier || '—'],
+                      ['Account status', profile?.membership_status || '—'],
+                      ['Role', 'Member']
+                    ]
+                ).map(([label, value]) => (
+                  <div className="stat" key={label}>
+                    <small>{label}</small>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
+              </div>
+
+              <div className="panel">
+                <h3>Membership details</h3>
+
+                <p>
+                  <span>Membership tier</span>
+                  <b>{profile?.membership_tier || '—'}</b>
+                </p>
+
+                <p>
+                  <span>Approval status</span>
+                  <b>{profile?.membership_status || '—'}</b>
+                </p>
+
+                {profile?.membership_status === 'pending' && (
+                  <p className="notice">
+                    Your application is awaiting approval. Chat access will be available after approval.
+                  </p>
+                )}
+
+                {profile?.membership_status === 'rejected' && (
+                  <p className="notice">
+                    Your membership application has been rejected. Please contact management.
+                  </p>
+                )}
+              </div>
+            </>
+          )}
+
+          {tab === 'members' && admin && (
+            <div className="panel">
+              <h3>Member applications</h3>
+
+              {members.filter(m => m.role !== 'admin').length === 0 && (
+                <p className="muted">No member applications yet.</p>
+              )}
+
+              {members.filter(m => m.role !== 'admin').map(member => (
+                <div className="member-row" key={member.id}>
+                  <div className="member-identity">
+                    {member.avatar_path
+                      ? <img className="member-avatar" src={member.avatar_url || ''} alt={`${member.full_name} profile`} />
+                      : <UserCircle size={34} />}
+
+                    <div>
+                      <b>{member.full_name}</b>
+                      <small>
+                        {member.username} · {member.city} · {member.membership_tier}
+                      </small>
+                      <small>{member.membership_status}</small>
+                    </div>
+                  </div>
+
+                  <div className="actions">
+                    <button
+                      onClick={() => void setMemberStatus(member.id, 'approved')}
+                      title="Approve"
+                    >
+                      <CheckCircle />
+                    </button>
+
+                    <button
+                      onClick={() => void setMemberStatus(member.id, 'rejected')}
+                      title="Reject"
+                    >
+                      <XCircle />
+                    </button>
+
+                    <select
+                      value={member.membership_tier}
+                      onChange={e => void setTier(member.id, e.target.value)}
+                    >
+                      <option>Silver</option>
+                      <option>Gold</option>
+                      <option>Diamond</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'messages' && (
+            <div className="panel chat-panel">
+              <div className="chat-title">
+                <div>
+                  <h3>Private chat</h3>
+                  <small>
+                    {admin
+                      ? 'Your private conversation with each member'
+                      : `Management · ${management?.full_name || 'Management team'}`}
+                  </small>
+                </div>
+                <MessageCircle />
+              </div>
+
+              {admin && (
+                <select
+                  className="recipient"
+                  value={selected}
+                  onChange={e => {
+                    setSelected(e.target.value)
+                    void loadMessages(e.target.value)
+                  }}
+                >
+                  <option value="">Choose a member</option>
+                  {members.filter(m => m.role !== 'admin').map(m => (
+                    <option value={m.id} key={m.id}>
+                      {m.full_name} — {m.membership_status}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <div className="chat-log">
+                {messages.map(m => (
+                  <div
+                    className={m.sender_id === profile?.id ? 'message-line mine-line' : 'message-line'}
+                    key={m.id}
+                  >
+                    {m.sender_avatar_url
+                      ? <img className="chat-avatar" src={m.sender_avatar_url} alt="Sender" />
+                      : <UserCircle className="chat-avatar-fallback" />}
+
+                    <div className={m.sender_id === profile?.id ? 'bubble mine' : 'bubble'}>
+                      {m.attachment_url && (
+                        m.attachment_type === 'video'
+                          ? (
+                            <video
+                              className="chat-media"
+                              src={m.attachment_url}
+                              controls
+                              preload="metadata"
+                            />
+                          )
+                          : (
+                            <a href={m.attachment_url} target="_blank" rel="noreferrer">
+                              <img
+                                className="chat-media"
+                                src={m.attachment_url}
+                                alt={m.attachment_name || 'Shared photo'}
+                              />
+                            </a>
+                          )
+                      )}
+
+                      {m.body && <p>{m.body}</p>}
+                      <small>{new Date(m.created_at).toLocaleString()}</small>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {!admin && profile?.membership_status !== 'approved' ? (
+                <p className="notice">
+                  Messaging unlocks after your membership is approved.
+                </p>
+              ) : admin && !selected ? (
+                <p className="notice">
+                  Choose a member to open the conversation.
+                </p>
+              ) : (
+                <form className="send-row" onSubmit={sendMessage}>
+                  <label
+                    className="attach-btn"
+                    htmlFor="chat-media"
+                    title="Attach photo or video"
+                  >
+                    <Paperclip size={19} />
+                  </label>
+
+                  <input
+                    id="chat-media"
+                    type="file"
+                    accept="image/*,video/*"
+                    hidden
+                    onChange={e => setMediaFile(e.target.files?.[0] || null)}
+                  />
+
+                  <input
+                    placeholder="Write a message..."
+                    value={draft}
+                    onChange={e => setDraft(e.target.value)}
+                  />
+
+                  <button
+                    className="send-btn"
+                    type="submit"
+                    disabled={busy || (!draft.trim() && !mediaFile)}
+                  >
+                    <Send size={18} />
+                  </button>
+
+                  {mediaFile && (
+                    <span className="file-chip">{mediaFile.name}</span>
+                  )}
+                </form>
+              )}
+            </div>
+          )}
+
+          {tab === 'announcements' && (
+            <div className="panel">
+              <h3>Announcements</h3>
+              <p className="muted">
+                Management announcements will appear here when enabled.
+              </p>
+            </div>
+          )}
+        </section>
+      </div>
+    </main>
+  )
+}
