@@ -1,24 +1,40 @@
 
 import { useEffect, useState } from 'react'
 
+type InstallEvent = Event & {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
 export default function InstallPrompt() {
-  const [installEvent, setInstallEvent] = useState<any>(null)
+  const [installEvent, setInstallEvent] = useState<InstallEvent | null>(null)
   const [showPrompt, setShowPrompt] = useState(false)
   const [installed, setInstalled] = useState(false)
 
   useEffect(() => {
+    const isAppInstalled =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+
+    if (isAppInstalled) {
+      setInstalled(true)
+    }
+
     const handleBeforeInstall = (event: Event) => {
       event.preventDefault()
-      setInstallEvent(event)
+      setInstallEvent(event as InstallEvent)
     }
 
     const handleInvite = () => {
-      if (!installed) setShowPrompt(true)
+      if (!isAppInstalled) {
+        setShowPrompt(true)
+      }
     }
 
     const handleInstalled = () => {
       setInstalled(true)
       setShowPrompt(false)
+      setInstallEvent(null)
     }
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall)
@@ -30,23 +46,28 @@ export default function InstallPrompt() {
       window.removeEventListener('vip-install-invite', handleInvite)
       window.removeEventListener('appinstalled', handleInstalled)
     }
-  }, [installed])
+  }, [])
 
   const installApp = async () => {
-    if (!installEvent) {
-      alert('Installation is not available yet. Please use Chrome menu and select Install app.')
+    if (installEvent) {
+      try {
+        await installEvent.prompt()
+        const choice = await installEvent.userChoice
+
+        if (choice.outcome === 'accepted') {
+          setInstalled(true)
+          setShowPrompt(false)
+        }
+
+        setInstallEvent(null)
+      } catch {
+        alert('Please open Chrome menu and select Install app.')
+      }
+
       return
     }
 
-    await installEvent.prompt()
-    const choice = await installEvent.userChoice
-
-    if (choice.outcome === 'accepted') {
-      setShowPrompt(false)
-      setInstalled(true)
-    }
-
-    setInstallEvent(null)
+    alert('To install VIP Membership, open the three-dot Chrome menu and select Install app. Then confirm Install.')
   }
 
   if (!showPrompt || installed) return null
@@ -73,12 +94,15 @@ export default function InstallPrompt() {
         boxShadow: '0 15px 45px rgba(0,0,0,0.25)'
       }}>
         <div style={{ fontSize: 42, color: '#b89445' }}>♛</div>
+
         <h2 style={{ color: '#8b6b2d', marginBottom: 8 }}>
           Install VIP Membership
         </h2>
+
         <p style={{ color: '#555', lineHeight: 1.6 }}>
           Install our app on your phone for quick and easy access to your VIP account.
         </p>
+
         <button
           onClick={installApp}
           style={{
