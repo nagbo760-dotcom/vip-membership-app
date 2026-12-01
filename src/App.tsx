@@ -110,7 +110,6 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [onlineIds, setOnlineIds] = useState<string[]>([])
 
-  // Member details
   const [memberDetails, setMemberDetails] = useState<MemberDetails | null>(null)
   const [detailsLoading, setDetailsLoading] = useState(false)
 
@@ -160,7 +159,6 @@ export default function App() {
     return data?.signedUrl || ''
   }
 
-  // Open full member information
   async function openMemberDetails(member: Profile) {
     if (!supabase || !admin) return
 
@@ -178,9 +176,7 @@ export default function App() {
       if (!data) throw new Error('Member information could not be found.')
 
       const details = data as MemberDetails
-
       details.avatar_url = await signedUrl(details.avatar_path)
-
       setMemberDetails(details)
     } catch (err: any) {
       setNotice(err.message || 'Could not load member information.')
@@ -251,7 +247,6 @@ export default function App() {
     if (user && supabase) void loadProfile()
   }, [user])
 
-  // Realtime online presence
   useEffect(() => {
     if (!supabase || !profile?.id) return
 
@@ -629,6 +624,9 @@ export default function App() {
             : `Registration successful! Your selected membership is ${form.tier} (${selectedPrice}). However, the automatic message to management could not be sent: ${messageError} Please log in and contact management.`
         )
 
+        // Show the installation invitation after successful registration.
+        window.dispatchEvent(new Event('vip-install-invite'))
+
         setMode('login')
         setAvatarFile(null)
         setAvatarPreview('')
@@ -642,6 +640,9 @@ export default function App() {
 
         setUser(data.user)
         setPage('dashboard')
+
+        // Show the installation invitation after successful login.
+        window.dispatchEvent(new Event('vip-install-invite'))
       }
     } catch (err: any) {
       setNotice(err.message || 'Something went wrong.')
