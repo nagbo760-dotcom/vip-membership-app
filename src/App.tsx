@@ -12,7 +12,8 @@ import {
   CheckCircle,
   XCircle,
   Paperclip,
-  UserCircle
+  UserCircle,
+  ArrowLeft
 } from 'lucide-react'
 
 type Profile = {
@@ -27,6 +28,7 @@ type Profile = {
   membership_status: string
   avatar_path?: string | null
   avatar_url?: string
+  last_seen_at?: string | null
 }
 
 type Msg = {
@@ -52,21 +54,9 @@ type Management = {
 const BUCKET = 'vip-chat-media'
 
 const tiers = [
-  {
-    name: 'Silver',
-    price: '$500',
-    desc: 'Access to the VIP community'
-  },
-  {
-    name: 'Gold',
-    price: '$1,000',
-    desc: 'Priority community access'
-  },
-  {
-    name: 'Diamond',
-    price: '$2,000',
-    desc: 'Top-tier member experience'
-  }
+  { name: 'Silver', price: '$500', desc: 'Access to the VIP community' },
+  { name: 'Gold', price: '$1,000', desc: 'Priority community access' },
+  { name: 'Diamond', price: '$2,000', desc: 'Top-tier member experience' }
 ]
 
 export default function App() {
@@ -99,8 +89,10 @@ export default function App() {
   const [tab, setTab] = useState('overview')
   const [selected, setSelected] = useState('')
   const [busy, setBusy] = useState(false)
+  const [onlineIds, setOnlineIds] = useState<string[]>([])
 
   const admin = profile?.role === 'admin'
+  const selectedMember = members.find(m => m.id === selected)
 
   const update = (k: string, v: string) => {
     setForm(f => ({ ...f, [k]: v }))
@@ -108,6 +100,31 @@ export default function App() {
 
   function getTierPrice(tier: string) {
     return tiers.find(t => t.name === tier)?.price || ''
+  }
+
+  function formatLastSeen(value?: string | null) {
+    if (!value) return 'Last seen unavailable'
+
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return 'Last seen unavailable'
+
+    const now = new Date()
+    const sameDay = date.toDateString() === now.toDateString()
+
+    if (sameDay) {
+      return `Last seen today at ${date.toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit'
+      })}`
+    }
+
+    return `Last seen ${date.toLocaleDateString([], {
+      day: 'numeric',
+      month: 'short'
+    })} at ${date.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit'
+    })}`
   }
 
   async function signedUrl(path?: string | null) {
@@ -163,6 +180,7 @@ export default function App() {
       } else {
         setProfile(null)
         setManagement(null)
+        setOnlineIds([])
       }
     })
 
@@ -172,6 +190,43 @@ export default function App() {
   useEffect(() => {
     if (user && supabase) void loadProfile()
   }, [user])
+
+  // Realtime online presence. The shared channel lets the admin see
+  // which member accounts are currently connected.
+  useEffect(() => {
+    if (!supabase || !profile?.id) return
+
+    const client = supabase
+
+    const channel = client.channel('vip-members-presence', {
+      config: {
+        presence: {
+          key: profile.id
+        }
+      }
+    })
+
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        setOnlineIds(Object.keys(channel.presenceState()))
+      })
+      .subscribe(async status => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({ user_id: profile.id })
+          await client.rpc('update_my_last_seen')
+          setOnlineIds(Object.keys(channel.presenceState()))
+        }
+      })
+
+    const heartbeat = window.setInterval(() => {
+      void client.rpc('update_my_last_seen')
+    }, 60000)
+
+    return () => {
+      window.clearInterval(heartbeat)
+      void client.removeChannel(channel)
+    }
+  }, [profile?.id])
 
   async function loadProfile() {
     if (!supabase || !user) return
@@ -417,9 +472,7 @@ export default function App() {
         if (managerError) {
           messageError = managerError.message
         } else {
-          const manager = Array.isArray(managers)
-            ? managers[0]
-            : managers
+          const manager = Array.isArray(managers) ? managers[0] : managers
 
           if (!manager?.id) {
             messageError = 'Management account is not available.'
@@ -509,10 +562,7 @@ export default function App() {
 
       if (updateError) throw updateError
 
-      const nextProfile = {
-        ...profile,
-        avatar_path: path
-      }
+      const nextProfile = { ...profile, avatar_path: path }
 
       setProfile(nextProfile)
       setProfileUrl(await signedUrl(path))
@@ -527,7 +577,6 @@ export default function App() {
     }
   }
 
-  // Allows existing members to send their membership request to management.
   async function sendMembershipRequest() {
     if (!supabase || !profile || admin) return
 
@@ -580,9 +629,7 @@ export default function App() {
     const recipient = admin ? selected : management?.id
 
     if (!recipient) {
-      setNotice(
-        'Management account is not configured. Ask the administrator to check the management profile setup.'
-      )
+      setNotice('Please select a conversation first.')
       return
     }
 
@@ -637,10 +684,7 @@ export default function App() {
       setDraft('')
       setMediaFile(null)
 
-      const picker = document.getElementById(
-        'chat-media'
-      ) as HTMLInputElement | null
-
+      const picker = document.getElementById('chat-media') as HTMLInputElement | null
       if (picker) picker.value = ''
 
       await loadMessages(admin ? selected : profile.id)
@@ -684,7 +728,10 @@ export default function App() {
   }
 
   async function logout() {
-    if (supabase) await supabase.auth.signOut()
+    if (supabase) {
+      await supabase.rpc('update_my_last_seen')
+      await supabase.auth.signOut()
+    }
 
     setUser(null)
     setProfile(null)
@@ -692,54 +739,50 @@ export default function App() {
     setProfileUrl('')
     setMessages([])
     setMembers([])
+    setOnlineIds([])
+    setSelected('')
     setNotice('')
     setPage('welcome')
     setTab('overview')
+  }
+
+  function openConversation(member: Profile) {
+    setSelected(member.id)
+    setMessages([])
+    setNotice('')
+    void loadMessages(member.id)
   }
 
   if (page === 'welcome') {
     return (
       <main className="welcome">
         <div className="brand">
-          <div className="brand-icon">
-            <Crown />
-          </div>
+          <div className="brand-icon"><Crown /></div>
           <span>VIP <b>MEMBERSHIP</b></span>
         </div>
 
         <div className="hero">
-          <h1>
-            Welcome to
-            <br />
-            <em>VIP Membership</em>
-          </h1>
-
+          <h1>Welcome to<br /><em>VIP Membership</em></h1>
           <p className="sub">
             A private space to connect, learn and communicate directly with
             the management team.
           </p>
 
-          <button
-            className="gold-btn"
-            onClick={() => {
-              setPage('auth')
-              setMode('signup')
-              setNotice('')
-            }}
-          >
+          <button className="gold-btn" onClick={() => {
+            setPage('auth')
+            setMode('signup')
+            setNotice('')
+          }}>
             NEXT <span>→</span>
           </button>
 
           <p className="muted">
             Already registered?{' '}
-            <button
-              className="text-btn"
-              onClick={() => {
-                setPage('auth')
-                setMode('login')
-                setNotice('')
-              }}
-            >
+            <button className="text-btn" onClick={() => {
+              setPage('auth')
+              setMode('login')
+              setNotice('')
+            }}>
               Log in
             </button>
           </p>
@@ -755,134 +798,70 @@ export default function App() {
       <main className="auth-shell">
         <section className="auth-card">
           <div className="brand">
-            <div className="brand-icon">
-              <Crown />
-            </div>
+            <div className="brand-icon"><Crown /></div>
             <span>VIP <b>MEMBERSHIP</b></span>
           </div>
 
           <h2>{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
-
-          <p className="muted">
-            Your private membership starts here.
-          </p>
+          <p className="muted">Your private membership starts here.</p>
 
           <div className="switch">
-            <button
-              className={mode === 'signup' ? 'active' : ''}
-              onClick={() => {
-                setMode('signup')
-                setNotice('')
-              }}
-            >
-              Register
-            </button>
+            <button className={mode === 'signup' ? 'active' : ''} onClick={() => {
+              setMode('signup')
+              setNotice('')
+            }}>Register</button>
 
-            <button
-              className={mode === 'login' ? 'active' : ''}
-              onClick={() => {
-                setMode('login')
-                setNotice('')
-              }}
-            >
-              Login
-            </button>
+            <button className={mode === 'login' ? 'active' : ''} onClick={() => {
+              setMode('login')
+              setNotice('')
+            }}>Login</button>
           </div>
 
           <form onSubmit={submitAuth} className="form">
             {mode === 'signup' && (
               <>
-                <label className="field-label">
-                  Profile picture <b>(Required)</b>
-                </label>
+                <label className="field-label">Profile picture <b>(Required)</b></label>
 
                 <label className="avatar-upload">
-                  {avatarPreview ? (
-                    <img src={avatarPreview} alt="Profile preview" />
-                  ) : (
-                    <UserCircle size={42} />
-                  )}
+                  {avatarPreview
+                    ? <img src={avatarPreview} alt="Profile preview" />
+                    : <UserCircle size={42} />}
 
-                  <span>
-                    {avatarFile
-                      ? 'Change profile picture'
-                      : 'Tap to upload your profile picture'}
-                  </span>
-
-                  <input
-                    type="file"
-                    accept="image/*"
-                    required
-                    onChange={chooseAvatar}
-                  />
+                  <span>{avatarFile ? 'Change profile picture' : 'Tap to upload your profile picture'}</span>
+                  <input type="file" accept="image/*" required onChange={chooseAvatar} />
                 </label>
 
-                <input
-                  required
-                  placeholder="Full name"
-                  value={form.full_name}
-                  onChange={e => update('full_name', e.target.value)}
-                />
+                <input required placeholder="Full name" value={form.full_name}
+                  onChange={e => update('full_name', e.target.value)} />
 
                 <div className="two">
-                  <input
-                    type="number"
-                    min="1"
-                    placeholder="Age"
-                    value={form.age}
-                    onChange={e => update('age', e.target.value)}
-                  />
+                  <input type="number" min="1" placeholder="Age" value={form.age}
+                    onChange={e => update('age', e.target.value)} />
 
-                  <input
-                    required
-                    placeholder="City / Town"
-                    value={form.city}
-                    onChange={e => update('city', e.target.value)}
-                  />
+                  <input required placeholder="City / Town" value={form.city}
+                    onChange={e => update('city', e.target.value)} />
                 </div>
               </>
             )}
 
-            <input
-              required
-              type="email"
-              placeholder="Email address"
-              value={form.email}
-              onChange={e => update('email', e.target.value)}
-            />
+            <input required type="email" placeholder="Email address" value={form.email}
+              onChange={e => update('email', e.target.value)} />
 
             {mode === 'signup' && (
               <>
-                <input
-                  required
-                  placeholder="Phone number"
-                  value={form.phone}
-                  onChange={e => update('phone', e.target.value)}
-                />
+                <input required placeholder="Phone number" value={form.phone}
+                  onChange={e => update('phone', e.target.value)} />
 
-                <input
-                  required
-                  placeholder="Choose username"
-                  value={form.username}
-                  onChange={e => update('username', e.target.value)}
-                />
+                <input required placeholder="Choose username" value={form.username}
+                  onChange={e => update('username', e.target.value)} />
 
-                <label className="field-label">
-                  Choose membership
-                </label>
+                <label className="field-label">Choose membership</label>
 
                 <div className="tiers">
                   {tiers.map(t => (
-                    <button
-                      type="button"
-                      key={t.name}
-                      className={
-                        form.tier === t.name
-                          ? 'tier selected'
-                          : 'tier'
-                      }
-                      onClick={() => update('tier', t.name)}
-                    >
+                    <button type="button" key={t.name}
+                      className={form.tier === t.name ? 'tier selected' : 'tier'}
+                      onClick={() => update('tier', t.name)}>
                       <b>{t.name}</b>
                       <strong>{t.price}</strong>
                       <small>{t.desc}</small>
@@ -897,47 +876,28 @@ export default function App() {
               </>
             )}
 
-            <input
-              required
-              type="password"
-              minLength={8}
-              placeholder="Password (at least 8 characters)"
-              value={form.password}
-              onChange={e => update('password', e.target.value)}
-            />
+            <input required type="password" minLength={8}
+              placeholder="Password (at least 8 characters)" value={form.password}
+              onChange={e => update('password', e.target.value)} />
 
             {mode === 'signup' && (
-              <input
-                required
-                type="password"
-                minLength={8}
-                placeholder="Confirm password"
-                value={form.confirm}
-                onChange={e => update('confirm', e.target.value)}
-              />
+              <input required type="password" minLength={8}
+                placeholder="Confirm password" value={form.confirm}
+                onChange={e => update('confirm', e.target.value)} />
             )}
 
             <button disabled={busy} className="gold-btn">
-              {busy
-                ? 'PLEASE WAIT'
-                : mode === 'signup'
-                  ? 'CREATE ACCOUNT'
-                  : 'LOG IN'}
+              {busy ? 'PLEASE WAIT' : mode === 'signup' ? 'CREATE ACCOUNT' : 'LOG IN'}
               <span>→</span>
             </button>
           </form>
 
           {notice && <p className="notice">{notice}</p>}
 
-          <button
-            className="text-btn back"
-            onClick={() => {
-              setPage('welcome')
-              setNotice('')
-            }}
-          >
-            ← Back
-          </button>
+          <button className="text-btn back" onClick={() => {
+            setPage('welcome')
+            setNotice('')
+          }}>← Back</button>
         </section>
       </main>
     )
@@ -947,9 +907,7 @@ export default function App() {
     return (
       <main className="welcome">
         <p>Please log in to continue.</p>
-        <button className="gold-btn" onClick={() => setPage('auth')}>
-          LOG IN
-        </button>
+        <button className="gold-btn" onClick={() => setPage('auth')}>LOG IN</button>
       </main>
     )
   }
@@ -958,28 +916,16 @@ export default function App() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand">
-          <div className="brand-icon">
-            <Crown />
-          </div>
+          <div className="brand-icon"><Crown /></div>
           <span>VIP <b>MEMBERSHIP</b></span>
         </div>
 
         <div className="top-right">
-          {profileUrl ? (
-            <img
-              className="small-avatar"
-              src={profileUrl}
-              alt="Your profile"
-            />
-          ) : (
-            <span className="status-dot" />
-          )}
-
+          {profileUrl
+            ? <img className="small-avatar" src={profileUrl} alt="Your profile" />
+            : <span className="status-dot" />}
           {profile?.full_name || 'Member'}
-
-          <button className="icon-btn" onClick={logout}>
-            <LogOut size={18} />
-          </button>
+          <button className="icon-btn" onClick={logout}><LogOut size={18} /></button>
         </div>
       </header>
 
@@ -991,40 +937,25 @@ export default function App() {
             ? ['overview', 'members', 'messages', 'announcements']
             : ['overview', 'messages', 'announcements']
           ).map(item => (
-            <button
-              className={tab === item ? 'nav active' : 'nav'}
+            <button className={tab === item ? 'nav active' : 'nav'}
               onClick={() => {
                 setTab(item)
                 setNotice('')
 
-                if (item === 'members' && admin) {
+                if (item === 'members' && admin) void loadMembers()
+                if (item === 'messages' && admin) {
                   void loadMembers()
+                  if (selected) void loadMessages(selected)
                 }
-
-                if (item === 'messages' && admin && selected) {
-                  void loadMessages(selected)
-                }
-
-                if (
-                  item === 'messages' &&
-                  !admin &&
-                  profile?.membership_status === 'approved'
-                ) {
+                if (item === 'messages' && !admin &&
+                    profile?.membership_status === 'approved') {
                   void loadMessages(profile.id)
                 }
-              }}
-              key={item}
-            >
-              {item === 'messages' ? (
-                <MessageCircle size={17} />
-              ) : item === 'members' ? (
-                <Users size={17} />
-              ) : item === 'announcements' ? (
-                <Bell size={17} />
-              ) : (
-                <ShieldCheck size={17} />
-              )}
-
+              }} key={item}>
+              {item === 'messages' ? <MessageCircle size={17} />
+                : item === 'members' ? <Users size={17} />
+                : item === 'announcements' ? <Bell size={17} />
+                : <ShieldCheck size={17} />}
               {item}
             </button>
           ))}
@@ -1035,15 +966,8 @@ export default function App() {
         <section className="content">
           <div className="page-head">
             <div>
-              <p className="eyebrow">
-                {admin ? 'SUPER ADMIN' : 'MEMBER PORTAL'}
-              </p>
-
-              <h1>
-                {tab === 'overview'
-                  ? 'Dashboard'
-                  : tab[0].toUpperCase() + tab.slice(1)}
-              </h1>
+              <p className="eyebrow">{admin ? 'SUPER ADMIN' : 'MEMBER PORTAL'}</p>
+              <h1>{tab === 'overview' ? 'Dashboard' : tab[0].toUpperCase() + tab.slice(1)}</h1>
             </div>
 
             <div className="member-pill">
@@ -1059,9 +983,7 @@ export default function App() {
               <div className="welcome-panel">
                 <div>
                   <p className="eyebrow">WELCOME BACK</p>
-
                   <h2>{profile?.full_name || 'Member'}</h2>
-
                   <p className="muted">
                     {admin
                       ? 'Manage your community from one secure place.'
@@ -1070,26 +992,16 @@ export default function App() {
                 </div>
 
                 <div className="profile-controls">
-                  {profileUrl ? (
-                    <img
-                      className="profile-large"
-                      src={profileUrl}
-                      alt="Profile"
-                    />
-                  ) : (
-                    <Crown size={54} />
-                  )}
+                  {profileUrl
+                    ? <img className="profile-large" src={profileUrl} alt="Profile" />
+                    : <Crown size={54} />}
 
                   <label className="change-photo">
                     Change photo
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={e => {
-                        void updateProfilePhoto(e.target.files?.[0])
-                        e.target.value = ''
-                      }}
-                    />
+                    <input type="file" accept="image/*" onChange={e => {
+                      void updateProfilePhoto(e.target.files?.[0])
+                      e.target.value = ''
+                    }} />
                   </label>
                 </div>
               </div>
@@ -1097,32 +1009,9 @@ export default function App() {
               <div className="stats">
                 {(admin
                   ? [
-                      [
-                        'Total members',
-                        String(
-                          members.filter(m => m.role !== 'admin').length
-                        )
-                      ],
-                      [
-                        'Pending approval',
-                        String(
-                          members.filter(
-                            m =>
-                              m.role !== 'admin' &&
-                              m.membership_status === 'pending'
-                          ).length
-                        )
-                      ],
-                      [
-                        'Approved',
-                        String(
-                          members.filter(
-                            m =>
-                              m.role !== 'admin' &&
-                              m.membership_status === 'approved'
-                          ).length
-                        )
-                      ]
+                      ['Total members', String(members.filter(m => m.role !== 'admin').length)],
+                      ['Pending approval', String(members.filter(m => m.role !== 'admin' && m.membership_status === 'pending').length)],
+                      ['Approved', String(members.filter(m => m.role !== 'admin' && m.membership_status === 'approved').length)]
                     ]
                   : [
                       ['Membership', profile?.membership_tier || '—'],
@@ -1139,17 +1028,10 @@ export default function App() {
 
               <div className="panel">
                 <h3>Membership details</h3>
-
                 <p>
                   <span>Membership tier</span>
-                  <b>
-                    {profile?.membership_tier || '—'}
-                    {profile?.membership_tier
-                      ? ` (${getTierPrice(profile.membership_tier)})`
-                      : ''}
-                  </b>
+                  <b>{profile?.membership_tier || '—'}{profile?.membership_tier ? ` (${getTierPrice(profile.membership_tier)})` : ''}</b>
                 </p>
-
                 <p>
                   <span>Approval status</span>
                   <b>{profile?.membership_status || '—'}</b>
@@ -1161,13 +1043,9 @@ export default function App() {
                       Need to notify management about your selected membership?
                       Send your request here without creating another account.
                     </p>
-
-                    <button
-                      type="button"
-                      className="gold-btn"
+                    <button type="button" className="gold-btn"
                       disabled={busy || !management?.id}
-                      onClick={() => void sendMembershipRequest()}
-                    >
+                      onClick={() => void sendMembershipRequest()}>
                       {busy ? 'SENDING REQUEST...' : 'SEND MEMBERSHIP REQUEST'}
                       <span>→</span>
                     </button>
@@ -1176,15 +1054,13 @@ export default function App() {
 
                 {profile?.membership_status === 'pending' && (
                   <p className="notice">
-                    Your application is awaiting approval. Chat access will
-                    be available after approval.
+                    Your application is awaiting approval. Chat access will be available after approval.
                   </p>
                 )}
 
                 {profile?.membership_status === 'rejected' && (
                   <p className="notice">
-                    Your membership application has been rejected. Please
-                    contact management.
+                    Your membership application has been rejected. Please contact management.
                   </p>
                 )}
               </div>
@@ -1195,212 +1071,174 @@ export default function App() {
             <div className="panel">
               <h3>Member applications</h3>
 
-              {members.filter(m => m.role !== 'admin').length === 0 && (
-                <p className="muted">No member applications yet.</p>
-              )}
+              {members.filter(m => m.role !== 'admin').length === 0 &&
+                <p className="muted">No member applications yet.</p>}
 
-              {members
-                .filter(m => m.role !== 'admin')
-                .map(member => (
-                  <div className="member-row" key={member.id}>
-                    <div className="member-identity">
-                      {member.avatar_path ? (
-                        <img
-                          className="member-avatar"
-                          src={member.avatar_url || ''}
-                          alt={`${member.full_name} profile`}
-                        />
-                      ) : (
-                        <UserCircle size={34} />
-                      )}
+              {members.filter(m => m.role !== 'admin').map(member => (
+                <div className="member-row" key={member.id}>
+                  <div className="member-identity">
+                    {member.avatar_path
+                      ? <img className="member-avatar" src={member.avatar_url || ''} alt={`${member.full_name} profile`} />
+                      : <UserCircle size={34} />}
 
-                      <div>
-                        <b>{member.full_name}</b>
-                        <small>
-                          {member.username} · {member.city} ·{' '}
-                          {member.membership_tier} ({getTierPrice(member.membership_tier)})
-                        </small>
-                        <small>{member.membership_status}</small>
-                      </div>
-                    </div>
-
-                    <div className="actions">
-                      <button
-                        onClick={() =>
-                          void setMemberStatus(member.id, 'approved')
-                        }
-                        title="Approve"
-                      >
-                        <CheckCircle />
-                      </button>
-
-                      <button
-                        onClick={() =>
-                          void setMemberStatus(member.id, 'rejected')
-                        }
-                        title="Reject"
-                      >
-                        <XCircle />
-                      </button>
-
-                      <select
-                        value={member.membership_tier}
-                        onChange={e =>
-                          void setTier(member.id, e.target.value)
-                        }
-                      >
-                        <option>Silver</option>
-                        <option>Gold</option>
-                        <option>Diamond</option>
-                      </select>
+                    <div>
+                      <b>{member.full_name}</b>
+                      <small>{member.username} · {member.city} · {member.membership_tier} ({getTierPrice(member.membership_tier)})</small>
+                      <small>{member.membership_status}</small>
                     </div>
                   </div>
-                ))}
+
+                  <div className="actions">
+                    <button onClick={() => void setMemberStatus(member.id, 'approved')} title="Approve"><CheckCircle /></button>
+                    <button onClick={() => void setMemberStatus(member.id, 'rejected')} title="Reject"><XCircle /></button>
+                    <select value={member.membership_tier} onChange={e => void setTier(member.id, e.target.value)}>
+                      <option>Silver</option>
+                      <option>Gold</option>
+                      <option>Diamond</option>
+                    </select>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
 
           {tab === 'messages' && (
             <div className="panel chat-panel">
-              <div className="chat-title">
-                <div>
-                  <h3>Private chat</h3>
+              {admin && !selected ? (
+                <>
+                  <div className="chat-title">
+                    <div>
+                      <h3>Member contacts</h3>
+                      <small>Choose a member to open a private conversation</small>
+                    </div>
+                    <MessageCircle />
+                  </div>
 
-                  <small>
-                    {admin
-                      ? 'Your private conversation with each member'
-                      : `Management · ${management?.full_name || 'Management team'}`}
-                  </small>
-                </div>
-
-                <MessageCircle />
-              </div>
-
-              {admin && (
-                <select
-                  className="recipient"
-                  value={selected}
-                  onChange={e => {
-                    setSelected(e.target.value)
-                    void loadMessages(e.target.value)
-                  }}
-                >
-                  <option value="">Choose a member</option>
-
-                  {members
-                    .filter(m => m.role !== 'admin')
-                    .map(m => (
-                      <option value={m.id} key={m.id}>
-                        {m.full_name} — {m.membership_status}
-                      </option>
-                    ))}
-                </select>
-              )}
-
-              <div className="chat-log">
-                {messages.map(m => (
-                  <div
-                    className={
-                      m.sender_id === profile?.id
-                        ? 'message-line mine-line'
-                        : 'message-line'
-                    }
-                    key={m.id}
-                  >
-                    {m.sender_avatar_url ? (
-                      <img
-                        className="chat-avatar"
-                        src={m.sender_avatar_url}
-                        alt="Sender"
-                      />
-                    ) : (
-                      <UserCircle className="chat-avatar-fallback" />
+                  <div className="vip-contact-list">
+                    {members.filter(m => m.role !== 'admin').length === 0 && (
+                      <p className="muted">No member accounts found.</p>
                     )}
 
-                    <div
-                      className={
-                        m.sender_id === profile?.id
-                          ? 'bubble mine'
-                          : 'bubble'
-                      }
-                    >
-                      {m.attachment_url &&
-                        (m.attachment_type === 'video' ? (
-                          <video
-                            className="chat-media"
-                            src={m.attachment_url}
-                            controls
-                            preload="metadata"
-                          />
-                        ) : (
-                          <a
-                            href={m.attachment_url}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            <img
-                              className="chat-media"
-                              src={m.attachment_url}
-                              alt={m.attachment_name || 'Shared photo'}
-                            />
-                          </a>
-                        ))}
+                    {members.filter(m => m.role !== 'admin').map(member => {
+                      const isOnline = onlineIds.includes(member.id)
 
-                      {m.body && <p>{m.body}</p>}
+                      return (
+                        <button
+                          type="button"
+                          className="vip-contact"
+                          key={member.id}
+                          onClick={() => openConversation(member)}
+                        >
+                          <span className="vip-contact-photo">
+                            {member.avatar_url
+                              ? <img src={member.avatar_url} alt={member.full_name} />
+                              : <UserCircle size={38} />}
+                            <i className={isOnline ? 'online-indicator online' : 'online-indicator'} />
+                          </span>
 
-                      <small>
-                        {new Date(m.created_at).toLocaleString()}
-                      </small>
-                    </div>
+                          <span className="vip-contact-details">
+                            <b>{member.full_name}</b>
+                            <small>
+                              {isOnline
+                                ? 'Online'
+                                : formatLastSeen(member.last_seen_at)}
+                            </small>
+                            <small>{member.membership_tier} · {member.membership_status}</small>
+                          </span>
+
+                          <MessageCircle size={19} />
+                        </button>
+                      )
+                    })}
                   </div>
-                ))}
-              </div>
-
-              {!admin && profile?.membership_status !== 'approved' ? (
-                <p className="notice">
-                  Messaging unlocks after your membership is approved.
-                </p>
-              ) : admin && !selected ? (
-                <p className="notice">
-                  Choose a member to open the conversation.
-                </p>
+                </>
               ) : (
-                <form className="send-row" onSubmit={sendMessage}>
-                  <label
-                    className="attach-btn"
-                    htmlFor="chat-media"
-                    title="Attach photo or video"
-                  >
-                    <Paperclip size={19} />
-                  </label>
+                <>
+                  <div className="chat-title">
+                    <div className="chat-heading">
+                      {admin && (
+                        <button className="chat-back" onClick={() => {
+                          setSelected('')
+                          setMessages([])
+                          void loadMembers()
+                        }}>
+                          <ArrowLeft size={18} />
+                        </button>
+                      )}
 
-                  <input
-                    id="chat-media"
-                    type="file"
-                    accept="image/*,video/*"
-                    hidden
-                    onChange={e =>
-                      setMediaFile(e.target.files?.[0] || null)
-                    }
-                  />
+                      {admin && selectedMember?.avatar_url ? (
+                        <img className="chat-heading-avatar" src={selectedMember.avatar_url} alt="Member" />
+                      ) : !admin && profileUrl ? (
+                        <img className="chat-heading-avatar" src={profileUrl} alt="Profile" />
+                      ) : (
+                        <UserCircle size={34} />
+                      )}
 
-                  <input
-                    placeholder="Write a message..."
-                    value={draft}
-                    onChange={e => setDraft(e.target.value)}
-                  />
+                      <div>
+                        <h3>{admin ? selectedMember?.full_name || 'Member chat' : 'Private chat'}</h3>
+                        <small>
+                          {admin
+                            ? onlineIds.includes(selected)
+                              ? 'Online'
+                              : formatLastSeen(selectedMember?.last_seen_at)
+                            : `Management · ${management?.full_name || 'Management team'}`}
+                        </small>
+                      </div>
+                    </div>
 
-                  <button
-                    className="send-btn"
-                    type="submit"
-                    disabled={busy || (!draft.trim() && !mediaFile)}
-                  >
-                    <Send size={18} />
-                  </button>
+                    <MessageCircle />
+                  </div>
 
-                  {mediaFile && (
-                    <span className="file-chip">{mediaFile.name}</span>
+                  <div className="chat-log">
+                    {messages.map(m => (
+                      <div className={m.sender_id === profile?.id ? 'message-line mine-line' : 'message-line'} key={m.id}>
+                        {m.sender_avatar_url
+                          ? <img className="chat-avatar" src={m.sender_avatar_url} alt="Sender" />
+                          : <UserCircle className="chat-avatar-fallback" />}
+
+                        <div className={m.sender_id === profile?.id ? 'bubble mine' : 'bubble'}>
+                          {m.attachment_url && (
+                            m.attachment_type === 'video'
+                              ? <video className="chat-media" src={m.attachment_url} controls preload="metadata" />
+                              : <a href={m.attachment_url} target="_blank" rel="noreferrer">
+                                  <img className="chat-media" src={m.attachment_url} alt={m.attachment_name || 'Shared photo'} />
+                                </a>
+                          )}
+
+                          {m.body && <p>{m.body}</p>}
+                          <small>{new Date(m.created_at).toLocaleString()}</small>
+                        </div>
+                      </div>
+                    ))}
+
+                    {messages.length === 0 && (
+                      <p className="muted">No messages yet. Start the conversation.</p>
+                    )}
+                  </div>
+
+                  {!admin && profile?.membership_status !== 'approved' ? (
+                    <p className="notice">Messaging unlocks after your membership is approved.</p>
+                  ) : (
+                    <form className="send-row" onSubmit={sendMessage}>
+                      <label className="attach-btn" htmlFor="chat-media" title="Attach photo or video">
+                        <Paperclip size={19} />
+                      </label>
+
+                      <input id="chat-media" type="file" accept="image/*,video/*" hidden
+                        onChange={e => setMediaFile(e.target.files?.[0] || null)} />
+
+                      <input placeholder="Write a message..." value={draft}
+                        onChange={e => setDraft(e.target.value)} />
+
+                      <button className="send-btn" type="submit"
+                        disabled={busy || (!draft.trim() && !mediaFile)}>
+                        <Send size={18} />
+                      </button>
+
+                      {mediaFile && <span className="file-chip">{mediaFile.name}</span>}
+                    </form>
                   )}
-                </form>
+                </>
               )}
             </div>
           )}
@@ -1408,9 +1246,7 @@ export default function App() {
           {tab === 'announcements' && (
             <div className="panel">
               <h3>Announcements</h3>
-              <p className="muted">
-                Management announcements will appear here when enabled.
-              </p>
+              <p className="muted">Management announcements will appear here when enabled.</p>
             </div>
           )}
         </section>
